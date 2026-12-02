@@ -1,0 +1,1 @@
+ALTER TABLE members ADD COLUMN is_away INTEGER NOT NULL DEFAULT 0 CHECK (is_away IN (0, 1));

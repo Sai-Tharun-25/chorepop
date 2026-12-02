@@ -20,7 +20,7 @@ function requireCode(request, env) {
   return !!env.HOUSEHOLD_CODE && value.length >= 20 && value === env.HOUSEHOLD_CODE;
 }
 async function getMembers(db) {
-  const r = await db.prepare('SELECT id, name, sort_order, created_at FROM members ORDER BY sort_order ASC').all();
+  const r = await db.prepare('SELECT id, name, sort_order, created_at, is_away FROM members ORDER BY sort_order ASC').all();
   return r.results || [];
 }
 async function getChores(db) {
@@ -44,13 +44,16 @@ async function nextUncreditedMember(db, choreId, currentId) {
   const credits = (await db.prepare('SELECT member_id FROM skip_credits WHERE chore_id = ?').bind(choreId).all()).results || [];
   const credited = new Set(credits.map(r => r.member_id));
   const consumed = [];
+  let firstAvailable = null;
   for (let offset = 1; offset <= members.length; offset++) {
     const person = members[(index + offset) % members.length];
+    if (person.is_away) continue;
+    if (!firstAvailable) firstAvailable = person;
     if (!credited.has(person.id)) return { next: person, consumed };
     consumed.push(person.id);
   }
-  // Everyone was credited: consume the whole round and return to normal order.
-  return { next: members[(index + 1) % members.length], consumed };
+  // If every available person has a credit, consume those credits and start a fresh round.
+  return firstAvailable ? { next: firstAvailable, consumed } : null;
 }
 async function memberExists(db, id) {
   return !!(await db.prepare('SELECT id FROM members WHERE id = ?').bind(id).first());
@@ -121,9 +124,32 @@ async function api(request, env, ctx) {
   const memberMatch = pathname.match(/^\/api\/members\/([a-z0-9-]+)$/i);
   if (memberMatch && method === 'PATCH') {
     const body = await payload(request);
+    const memberId = memberMatch[1];
+    const member = await db.prepare('SELECT id, is_away FROM members WHERE id = ?').bind(memberId).first();
+    if (!member) return fail('Member not found.', 404);
+    if (typeof body.is_away === 'boolean') {
+      if (body.is_away === !!member.is_away) return json({ ok: true, is_away: !!member.is_away });
+      await db.prepare('UPDATE members SET is_away = ? WHERE id = ?').bind(body.is_away ? 1 : 0, memberId).run();
+      const choresToMove = body.is_away
+        ? ((await db.prepare('SELECT * FROM chores WHERE current_member_id = ?').bind(memberId).all()).results || [])
+        : ((await db.prepare(`SELECT c.* FROM chores c JOIN members m ON m.id = c.current_member_id WHERE m.is_away = 1`).all()).results || []);
+      for (const chore of choresToMove) {
+        // When everyone else is away, leave the assignment paused. It is reassigned when someone returns.
+        const rotation = await nextUncreditedMember(db, chore.id, chore.current_member_id);
+        if (!rotation?.next) continue;
+        const now = Date.now();
+        const updated = await db.prepare(`UPDATE chores SET current_member_id = ?, turn_started_at = ?, last_reminder_at = NULL
+          WHERE id = ? AND current_member_id = ? RETURNING id`)
+          .bind(rotation.next.id, now, chore.id, chore.current_member_id).first();
+        if (updated) {
+          for (const skippedId of rotation.consumed) await db.prepare('DELETE FROM skip_credits WHERE chore_id = ? AND member_id = ?').bind(chore.id, skippedId).run();
+          notifyTurn(env, ctx, chore, rotation.next.id, rotation.next.name);
+        }
+      }
+      return json({ ok: true, is_away: body.is_away });
+    }
     if (!isString(body.name, 32)) return fail('Enter a name between 1 and 32 characters.');
-    const res = await db.prepare('UPDATE members SET name = ? WHERE id = ?')
-      .bind(body.name.trim(), memberMatch[1]).run();
+    const res = await db.prepare('UPDATE members SET name = ? WHERE id = ?').bind(body.name.trim(), memberId).run();
     return res.meta.changes ? json({ ok: true }) : fail('Member not found.', 404);
   }
   if (memberMatch && method === 'DELETE') {
@@ -148,6 +174,7 @@ async function api(request, env, ctx) {
     const body = await payload(request);
     if (!isString(body.title, 70)) return fail('Enter a chore title between 1 and 70 characters.');
     if (!isString(body.memberId, 80) || !(await memberExists(db, body.memberId))) return fail('Choose an existing member to start.');
+    if ((await db.prepare('SELECT is_away FROM members WHERE id = ?').bind(body.memberId).first())?.is_away) return fail('That member is marked as away. Choose someone who is home.');
     const emoji = SAFE_EMOJI.includes(body.emoji) ? body.emoji : '🧹';
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -177,6 +204,7 @@ async function api(request, env, ctx) {
     if (!chore) return fail('Chore not found.', 404);
     if (!isString(body.memberId, 80) || !(await memberExists(db, body.memberId))) return fail('Choose your name first.');
     if (body.memberId === chore.current_member_id) return fail('It is your turn. Use Done instead.', 409);
+    if ((await db.prepare('SELECT is_away FROM members WHERE id = ?').bind(body.memberId).first())?.is_away) return fail('You are marked as away. Turn off vacation mode before claiming an early completion.', 409);
     const inserted = await db.prepare(`INSERT OR IGNORE INTO skip_credits (chore_id, member_id, earned_at) VALUES (?, ?, ?)`)
       .bind(chore.id, body.memberId, Date.now()).run();
     if (!inserted.meta.changes) return fail('You already have a skip credit for this chore.', 409);
@@ -191,9 +219,10 @@ async function api(request, env, ctx) {
     const chore = await db.prepare('SELECT * FROM chores WHERE id = ?').bind(completeMatch[1]).first();
     if (!chore) return fail('Chore not found.', 404);
     if (body.memberId !== chore.current_member_id) return fail('It is someone else’s turn! Refresh your board.', 409);
+    if ((await db.prepare('SELECT is_away FROM members WHERE id = ?').bind(body.memberId).first())?.is_away) return fail('You are marked as away. Turn off vacation mode before completing this chore.', 409);
     const rotation = await nextUncreditedMember(db, chore.id, chore.current_member_id);
     const next = rotation?.next;
-    if (!next) return fail('Add a household member first.');
+    if (!next) return fail('Everyone else is marked as away. The rotation is paused until someone returns.', 409);
     const member = await db.prepare('SELECT name FROM members WHERE id = ?').bind(chore.current_member_id).first();
     const now = Date.now();
     const updated = await db.prepare(`UPDATE chores SET current_member_id = ?, turn_started_at = ?,

@@ -12,14 +12,24 @@ Example: if People is `Alex → Ben → Casey → Dani → Eli`, a chore will go
 
 When someone else does a chore outside their turn, they select their own name and tap **⚡ I did it early**. They earn **one skip credit for that chore only**; the currently assigned member does **not** change and continues receiving reminders. When the volunteer's own turn comes around, ChorePop automatically skips that person **once**, consumes the credit, and assigns the turn to the next eligible member. Credits do not stack; a person can hold at most one credit per chore. The early completion appears in Activity. If everyone ahead in the queue has a credit, the app consumes those credits and resumes the normal cycle.
 
-**Upgrade an already deployed database before deploying this release:**
+**Early credits upgrade (v1.1):** If you have not already applied it, run:
 
 ```bash
 npx wrangler d1 execute chorepop-db --remote --file=./migrations/001_early_credits.sql
+```
+
+**Vacation mode (v1.2):** Upgrade an existing database before deploying this release:
+
+```bash
+npx wrangler d1 execute chorepop-db --remote --file=./migrations/002_vacation_mode.sql
 npm run deploy
 ```
 
-This migration adds tables without deleting existing members, chores or history. A new install can just use `npm run db:remote` as before; the new schema includes these tables.
+The v1.2 migration adds an `is_away` flag to members. It preserves all existing members, chores, credits and history. Do not rerun a migration that has already been applied. A fresh install can run `npm run db:remote`; the full schema includes all current tables and columns.
+
+### Vacation mode (v1.2)
+
+In **People**, use the switch beside a housemate to mark them **Away** or **Available**. An away member is skipped by every chore rotation, while their original place in the household order is preserved. If they currently have chores assigned, those chores move to the next available housemate. When they return, they rejoin in their original position. Existing early-completion skip credits remain attached to that person and chore while they are away. If every other housemate is away, a chore with no eligible next person pauses until someone returns.
 
 Push notifications (if enabled by each member):
 
@@ -105,7 +115,7 @@ For iPhone push notifications, **iOS 16.4+** and installation to the Home Screen
 
 ### What the app can do
 
-- Add, rename or remove members; their list defines the cyclic order.
+- Add, rename or remove members; their list defines the cyclic order. Vacation mode temporarily skips a member without changing their place in the order.
 - Add, rename or delete chores; choose which member starts each rotation.
 - Separate rotation per chore; only a manual **Done** advances the turn.
 - See what is assigned to you vs. everyone else; view recent completion history.

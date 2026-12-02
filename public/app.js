@@ -126,8 +126,8 @@ function notificationTip() {
 }
 function people(members, chores, history) {
   return `<section class="board"><div class="toolbar"><div><div class="eyebrow" style="color:var(--purple)">THE CREW</div><h1 class="section-title" style="font-size:31px;margin-top:7px">Your housemates 🫶</h1><p class="subtext">Rotation is always in this order. New people join at the end.</p></div><button class="button primary" data-act="add-member">＋ Add member</button></div>
-  ${members.length ? `<div class="people-grid">${members.map((m, i) => `<article class="person-card">${avatar(m, i, true)}<div class="person-info"><strong>${i + 1}. ${escapeHtml(m.name)} ${m.id === state.me ? '· you' : ''}</strong><small>${chores.filter(c => c.current_member_id === m.id).length} current · ${history.filter(h => h.member_id === m.id).length} recent completions</small></div><button class="text-button" data-act="edit-member" data-id="${m.id}">Edit</button></article>`).join('')}</div>` : `<div class="empty"><span class="empty-icon">👋</span><h3>Invite the crew</h3><p>Add your first member to get the rotation started.</p></div>`}
-  <p class="note">💡 Removing someone passes their current chores to the next person. All remaining members keep their relative order.</p></section>`;
+  ${members.length ? `<div class="people-grid">${members.map((m, i) => `<article class="person-card ${m.is_away ? 'person-away' : ''}">${avatar(m, i, true)}<div class="person-info"><strong>${i + 1}. ${escapeHtml(m.name)} ${m.id === state.me ? '· you' : ''} ${m.is_away ? '<span class="away-badge">🏖️ Away</span>' : ''}</strong><small>${chores.filter(c => c.current_member_id === m.id).length} current · ${history.filter(h => h.member_id === m.id).length} recent completions</small></div><button class="vacation-toggle ${m.is_away ? 'on' : ''}" role="switch" aria-checked="${!!m.is_away}" data-act="toggle-away" data-id="${m.id}" title="${m.is_away ? 'Turn off vacation mode' : 'Turn on vacation mode'}"><span></span><span class="sr-only">${m.is_away ? 'Away' : 'Available'}</span></button><button class="text-button" data-act="edit-member" data-id="${m.id}">Edit</button></article>`).join('')}</div>` : `<div class="empty"><span class="empty-icon">👋</span><h3>Invite the crew</h3><p>Add your first member to get the rotation started.</p></div>`}
+  <p class="note">🏖️ Vacation mode temporarily removes someone from every chore rotation. Their place in the order is preserved, and they rejoin automatically when switched back to Available. If everyone else is away, that chore pauses until someone returns.</p></section>`;
 }
 function activity(history) {
   return `<section class="board"><div class="toolbar"><div><div class="eyebrow" style="color:var(--purple)">HIGH FIVES ALL AROUND</div><h1 class="section-title" style="font-size:31px;margin-top:7px">Done & dusted ✨</h1><p class="subtext">Your latest 40 completions, including early help.</p></div></div>
@@ -253,6 +253,16 @@ async function actions(event) {
     else openDialog('add-chore');
   }
   else if (act === 'edit-member') openDialog('edit-member', id);
+  else if (act === 'toggle-away') {
+    const member = state.data.members.find(m => m.id === id);
+    if (!member) return;
+    const away = !member.is_away;
+    if (!confirm(away ? `Put ${member.name} on vacation? Their current chores will pass to the next available housemate.` : `Mark ${member.name} as back? They will rejoin the rotation in their original position.`)) return;
+    target.disabled = true;
+    try { await callApi(`/members/${id}`, { method: 'PATCH', body: JSON.stringify({ is_away: away }) }); await refresh(); alertToast(away ? `${member.name} is on vacation 🏖️` : `${member.name} is back in the rotation!`); }
+    catch (err) { alertToast(err.message); await refresh(); }
+    finally { target.disabled = false; }
+  }
   else if (act === 'edit-chore') openDialog('edit-chore', id);
   else if (act === 'choose-emoji') { state.emoji = target.dataset.emoji; fields.querySelectorAll('.emoji-option').forEach(node => node.classList.toggle('selected', node === target)); }
   else if (act === 'pick-person') chooseMember(id);

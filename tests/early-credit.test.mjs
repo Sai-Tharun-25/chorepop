@@ -9,7 +9,7 @@ test('early completion keeps Alex assigned and skips Chris exactly once, only fo
  const py=String.raw`
 import sqlite3,sys
 c=sqlite3.connect(':memory:');c.execute('PRAGMA foreign_keys=ON');c.executescript(open(sys.argv[1]).read())
-for i,n in enumerate(['Alex','Ben','Chris','David','Emma']):c.execute('INSERT INTO members VALUES(?,?,?,?)',(str(i),n,i,1))
+for i,n in enumerate(['Alex','Ben','Chris','David','Emma']):c.execute('INSERT INTO members(id,name,sort_order,created_at) VALUES(?,?,?,?)',(str(i),n,i,1))
 for id in ['dishes','trash']:c.execute('INSERT INTO chores(id,title,current_member_id,turn_started_at,created_at) VALUES(?,?,?,?,?)',(id,id,'0',1,1))
 c.execute('INSERT OR IGNORE INTO skip_credits VALUES(?,?,?)',('dishes','2',9))
 assert c.execute('SELECT current_member_id FROM chores WHERE id="dishes"').fetchone()[0]=='0'

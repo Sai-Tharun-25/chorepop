@@ -33,7 +33,7 @@ con=sqlite3.connect(':memory:')
 con.execute('PRAGMA foreign_keys=ON')
 con.executescript(open(sys.argv[1]).read())
 for i,n in enumerate(['Alex','Ben','Casey','Dani','Eli']):
-  con.execute('INSERT INTO members VALUES (?, ?, ?, ?)',(str(i),n,i,1))
+  con.execute('INSERT INTO members(id,name,sort_order,created_at) VALUES (?, ?, ?, ?)',(str(i),n,i,1))
 con.execute('INSERT INTO chores (id,title,emoji,current_member_id,turn_started_at,created_at) VALUES (?,?,?,?,?,?)',('c1','Dishes','🍽️','0',1,1))
 con.execute('INSERT INTO chores (id,title,emoji,current_member_id,turn_started_at,created_at) VALUES (?,?,?,?,?,?)',('c2','Trash','🗑️','2',1,1))
 seen=[]
